@@ -1,3 +1,4 @@
+/// <reference path="./types/express.d.ts" />
 import express, { type Express } from "express";
 import { env } from "./config/env";
 import { corsMiddleware } from "./middlewares/cors";
