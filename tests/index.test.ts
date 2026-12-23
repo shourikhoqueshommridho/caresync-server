@@ -9,6 +9,7 @@ import "./appointmentAuthorization.test";
 import "./scheduleLock.test";
 import "./migration.test";
 import "./adminSafety.test";
+import "./adminPayments.test";
 import "./paymentLifecycle.test";
 import "./sslcommerzSessionReuse.test";
 import "./sslcommerzCurrencyFlow.test";

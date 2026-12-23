@@ -10,6 +10,7 @@ import {
   getOperators,
   rejectOperatorController,
 } from "../controllers/adminController";
+import { adminListPaymentsController } from "../controllers/adminPaymentController";
 import {
   adminGetOperatorController,
   adminListUsersController,
@@ -41,6 +42,9 @@ adminRoutes.get("/users", adminListUsersController);
 adminRoutes.patch("/users/:id/status", adminUpdateUserStatusController);
 adminRoutes.patch("/users/:id/role", adminUpdateUserRoleController);
 adminRoutes.get("/operators/:id", adminGetOperatorController);
+
+// Payment & transaction audit.
+adminRoutes.get("/payments", adminListPaymentsController);
 
 // Review moderation.
 adminRoutes.patch("/reviews/:id/moderate", adminModerateReviewController);
