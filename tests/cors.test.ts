@@ -11,10 +11,11 @@ interface ResState {
   ended: boolean;
 }
 
-function makeReq(origin: string | undefined, method: string): Request {
+function makeReq(origin: string | undefined, method: string, path = "/api/appointments/my"): Request {
   return {
     headers: origin === undefined ? {} : { origin },
     method,
+    path,
   } as unknown as Request;
 }
 
@@ -97,4 +98,56 @@ test("parseAllowedOrigins supports multiple origins and strips wildcards", () =>
     "https://app.example.com",
     "https://admin.example.com",
   ]);
+});
+
+test("SSLCommerz gateway-origin GET/POST callbacks bypass CORS rejection without emitting ACAO", () => {
+  const callbackPaths = [
+    "/api/payments/sslcommerz/success",
+    "/api/payments/sslcommerz/fail",
+    "/api/payments/sslcommerz/cancel",
+    "/api/payments/sslcommerz/ipn",
+    "/api/payments/sslcommerz/success/",
+  ];
+
+  for (const path of callbackPaths) {
+    for (const method of ["GET", "POST"]) {
+      const result = invoke(makeReq("https://sandbox.sslcommerz.com", method, path));
+      assert.equal(result.nextCalls, 1, `${method} ${path} must continue`);
+      assert.equal(result.error, undefined, `${method} ${path} must not error`);
+      assert.equal(result.state.headers["access-control-allow-origin"], undefined);
+      assert.equal(result.state.headers["access-control-allow-credentials"], undefined);
+      assert.equal(result.state.headers["vary"], "Origin");
+    }
+  }
+});
+
+test("SSLCommerz callback with Origin: null is not rejected by CORS", () => {
+  const result = invoke(makeReq("null", "POST", "/api/payments/sslcommerz/success"));
+  assert.equal(result.nextCalls, 1);
+  assert.equal(result.error, undefined);
+  assert.equal(result.state.headers["access-control-allow-origin"], undefined);
+  assert.equal(result.state.headers["access-control-allow-credentials"], undefined);
+  assert.equal(result.state.headers["vary"], "Origin");
+});
+
+test("unauthorized origin on SSLCommerz initiate and lookalike paths remains rejected with 403", () => {
+  const blockedCases: Array<[string, string, string]> = [
+    ["https://sandbox.sslcommerz.com", "POST", "/api/payments/sslcommerz/initiate"],
+    ["null", "POST", "/api/payments/sslcommerz/initiate"],
+    ["https://evil.example.com", "POST", "/api/payments/sslcommerz/initiate"],
+    ["https://sandbox.sslcommerz.com", "POST", "/api/payments/sslcommerz/success/extra"],
+    ["https://sandbox.sslcommerz.com", "POST", "/api/payments/sslcommerz/success2"],
+    ["https://sandbox.sslcommerz.com", "OPTIONS", "/api/payments/sslcommerz/success"],
+    ["https://sandbox.sslcommerz.com", "PUT", "/api/payments/sslcommerz/success"],
+    ["https://sandbox.sslcommerz.com", "DELETE", "/api/payments/sslcommerz/ipn"],
+  ];
+
+  for (const [origin, method, path] of blockedCases) {
+    const result = invoke(makeReq(origin, method, path));
+    assert.equal(result.nextCalls, 0, `${method} ${path} (${origin}) must not continue`);
+    assert.ok(result.error instanceof AppError, `${method} ${path} must return AppError`);
+    assert.equal((result.error as AppError).statusCode, 403);
+    assert.equal((result.error as AppError).code, "CORS_ORIGIN_FORBIDDEN");
+    assert.equal(result.state.headers["access-control-allow-origin"], undefined);
+  }
 });

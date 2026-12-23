@@ -5,6 +5,33 @@ import { AppError } from "../utils/appError";
 const ALLOWED_METHODS = "GET,POST,PUT,PATCH,DELETE,OPTIONS";
 const ALLOWED_HEADERS = "Content-Type,Authorization";
 
+const SSLCOMMERZ_CALLBACK_PATHS: ReadonlySet<string> = new Set([
+  "/api/payments/sslcommerz/success",
+  "/api/payments/sslcommerz/fail",
+  "/api/payments/sslcommerz/cancel",
+  "/api/payments/sslcommerz/ipn",
+]);
+
+const SSLCOMMERZ_CALLBACK_METHODS: ReadonlySet<string> = new Set(["GET", "POST"]);
+
+function normalizePathname(rawPath: string | undefined): string {
+  if (!rawPath) {
+    return "";
+  }
+  const pathWithoutQuery = rawPath.split("?", 1)[0] ?? "";
+  if (pathWithoutQuery === "/") {
+    return "/";
+  }
+  return pathWithoutQuery.replace(/\/+$/, "");
+}
+
+function isSslcommerzCallbackRequest(method: string, path: string | undefined): boolean {
+  return (
+    SSLCOMMERZ_CALLBACK_METHODS.has(method.toUpperCase()) &&
+    SSLCOMMERZ_CALLBACK_PATHS.has(normalizePathname(path))
+  );
+}
+
 export function parseAllowedOrigins(rawClientUrl: string): string[] {
   return rawClientUrl
     .split(",")
@@ -20,8 +47,19 @@ export function parseAllowedOrigins(rawClientUrl: string): string[] {
  *
  * Requests without an Origin header (curl, server-to-server, same-origin) are
  * unaffected.
+ *
+ * Exact SSLCommerz gateway callback & IPN endpoints (GET/POST only) bypass the
+ * strict Origin rejection so cross-site gateway form redirects can reach the
+ * server-side verification controllers. No Access-Control-Allow-Origin header
+ * is emitted for bypassed gateway requests.
  */
 export const corsMiddleware: RequestHandler = (req, res, next) => {
+  if (isSslcommerzCallbackRequest(req.method, req.path)) {
+    res.setHeader("Vary", "Origin");
+    next();
+    return;
+  }
+
   const originHeader = req.headers.origin;
 
   if (!originHeader) {
