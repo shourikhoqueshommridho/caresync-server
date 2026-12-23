@@ -465,11 +465,57 @@ export interface SslcommerzCheckoutResult {
 }
 
 const STALE_INITIATED_MS = 2 * 60 * 1000;
+export const PENDING_SESSION_TTL_MS = 5 * 60 * 1000;
 
-async function resolveReusableSslcommerzSession(
+/**
+ * Resolves the original creation timestamp of a stored SSLCommerz checkout session
+ * without relying on mutable `updatedAt` values.
+ * Prefers `metadata.sessionCreatedAt` and falls back to immutable `createdAt`
+ * for pre-existing legacy PENDING records.
+ */
+export function getPendingSessionCreatedAtMs(
+  paymentDoc: Pick<PaymentDocument, "metadata" | "createdAt">,
+): number | null {
+  const rawSessionCreatedAt =
+    paymentDoc.metadata && typeof paymentDoc.metadata["sessionCreatedAt"] === "string"
+      ? paymentDoc.metadata["sessionCreatedAt"]
+      : undefined;
+
+  if (rawSessionCreatedAt) {
+    const parsed = Date.parse(rawSessionCreatedAt);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+    return null;
+  }
+
+  if (paymentDoc.createdAt instanceof Date) {
+    const ms = paymentDoc.createdAt.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+
+  return null;
+}
+
+export function isPendingSessionFresh(
+  paymentDoc: Pick<PaymentDocument, "metadata" | "createdAt">,
+  nowMs: number = Date.now(),
+  ttlMs: number = PENDING_SESSION_TTL_MS,
+): boolean {
+  const createdAtMs = getPendingSessionCreatedAtMs(paymentDoc);
+  if (createdAtMs === null) {
+    return false;
+  }
+  const ageMs = nowMs - createdAtMs;
+  return ageMs >= 0 && ageMs < ttlMs;
+}
+
+export async function resolveReusableSslcommerzSession(
   paymentDoc: PaymentDocument,
   isLive: boolean,
   validateUrl: (rawUrl: unknown, options?: { isLive?: boolean }) => string,
+  expected: { amountMinorUnits: number; currency: string },
+  nowMs: number = Date.now(),
 ): Promise<SslcommerzCheckoutResult | null> {
   const existingGatewayUrl =
     paymentDoc.metadata && typeof paymentDoc.metadata["gatewayUrl"] === "string"
@@ -480,6 +526,19 @@ async function resolveReusableSslcommerzSession(
     paymentDoc.status !== "PENDING" ||
     !paymentDoc.providerReference ||
     !existingGatewayUrl
+  ) {
+    return null;
+  }
+
+  if (!isPendingSessionFresh(paymentDoc, nowMs)) {
+    return null;
+  }
+
+  if (
+    !Number.isSafeInteger(paymentDoc.amountMinorUnits) ||
+    paymentDoc.amountMinorUnits <= 0 ||
+    paymentDoc.amountMinorUnits !== expected.amountMinorUnits ||
+    paymentDoc.currency.toUpperCase() !== expected.currency.toUpperCase()
   ) {
     return null;
   }
@@ -520,9 +579,11 @@ export async function initiateSslcommerzCheckout(
   idempotencyKey?: string,
 ): Promise<SslcommerzCheckoutResult> {
   const {
+    assertSslcommerzCurrency,
     generateSslcommerzTranId,
     getSslcommerzConfig,
     initiateSslcommerzSession,
+    minorUnitsToMajorAmount,
     validateSslcommerzRedirectUrl,
   } = await import("../utils/sslcommerz.js");
 
@@ -556,6 +617,22 @@ export async function initiateSslcommerzCheckout(
     );
   }
 
+  // Validate currency and amount from persisted Appointment before creating any Payment record.
+  const expectedCurrency = assertSslcommerzCurrency(appointment.currency);
+  const expectedMajorAmount = minorUnitsToMajorAmount(appointment.feeMinorUnits);
+  const expectedAmountMinorUnits = appointment.feeMinorUnits;
+  const expectedTerms = {
+    amountMinorUnits: expectedAmountMinorUnits,
+    currency: expectedCurrency,
+  };
+
+  console.info("[CareSync][SSLCommerz] Preparing checkout for appointment", {
+    appointmentId,
+    feeMinorUnits: expectedAmountMinorUnits,
+    total_amount: expectedMajorAmount,
+    currency: expectedCurrency,
+  });
+
   const normalizedKey =
     idempotencyKey && idempotencyKey.trim().length >= 8
       ? idempotencyKey.trim().slice(0, 200)
@@ -583,8 +660,15 @@ export async function initiateSslcommerzCheckout(
         existingByKey,
         config.isLive,
         validateSslcommerzRedirectUrl,
+        expectedTerms,
       );
       if (reused) {
+        console.info("[CareSync][SSLCommerz] Reusing existing idempotent session", {
+          appointmentId,
+          tranId: reused.tranId,
+          amountMinorUnits: reused.payment.amountMinorUnits,
+          currency: reused.payment.currency,
+        });
         return reused;
       }
     }
@@ -604,8 +688,15 @@ export async function initiateSslcommerzCheckout(
       existingActive,
       config.isLive,
       validateSslcommerzRedirectUrl,
+      expectedTerms,
     );
     if (reused) {
+      console.info("[CareSync][SSLCommerz] Reusing active checkout session", {
+        appointmentId,
+        tranId: reused.tranId,
+        amountMinorUnits: reused.payment.amountMinorUnits,
+        currency: reused.payment.currency,
+      });
       return reused;
     }
 
@@ -632,14 +723,20 @@ export async function initiateSslcommerzCheckout(
         },
       );
     } else if (existingActive.status === "PENDING") {
-      // PENDING record lacks a valid reusable gatewayUrl for this environment;
-      // expire it cleanly so the patient can start a fresh session.
+      const expired = !isPendingSessionFresh(existingActive);
+      console.info("[CareSync][SSLCommerz] Replacing non-reusable PENDING session", {
+        appointmentId,
+        tranId: existingActive.providerReference ?? "none",
+        expired,
+      });
       await Payment.updateOne(
         { _id: existingActive._id, status: "PENDING" },
         {
           $set: {
             status: "FAILED",
-            failureReason: "Previous checkout session URL could not be reused.",
+            failureReason: expired
+              ? "Previous checkout session expired before payment completion."
+              : "Previous checkout session URL could not be reused.",
           },
         },
       );
@@ -678,6 +775,7 @@ export async function initiateSslcommerzCheckout(
           winner,
           config.isLive,
           validateSslcommerzRedirectUrl,
+          expectedTerms,
         );
         if (reusedWinner) {
           return reusedWinner;
@@ -707,6 +805,7 @@ export async function initiateSslcommerzCheckout(
     paymentDoc,
     config.isLive,
     validateSslcommerzRedirectUrl,
+    expectedTerms,
   );
   if (reusedFromDoc) {
     return reusedFromDoc;
@@ -733,6 +832,7 @@ export async function initiateSslcommerzCheckout(
     paymentDoc.metadata = {
       ...(paymentDoc.metadata ?? {}),
       gatewayUrl: sessionResult.gatewayUrl,
+      sessionCreatedAt: new Date().toISOString(),
       ...(sessionResult.sessionKey ? { sessionKey: sessionResult.sessionKey } : {}),
     };
     await paymentDoc.save();
