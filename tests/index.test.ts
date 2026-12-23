@@ -16,4 +16,5 @@ import "./sslcommerzCurrencyFlow.test";
 import "./aiHealthAssistant.test";
 import "./departmentSeed.test";
 import "./operatorDepartment.test";
+import "./contact.test";
 import "./testDatabaseSafety.test";
