@@ -109,7 +109,7 @@ export async function createAppointment(
     now.getTime() + env.reservationTtlMinutes * 60_000,
   );
 
-  // Atomically reserve the slot only if it is AVAILABLE, in the future, and matches criteria.
+  // Atomically reserve the slot only if it is AVAILABLE, BDT-denominated, in the future, and matches criteria.
   const reservedSlot = await Slot.findOneAndUpdate(
     {
       _id: input.slotId,
@@ -117,6 +117,7 @@ export async function createAppointment(
       date: input.date,
       startTime: input.startTime,
       consultationModes: input.consultationMode,
+      currency: "BDT",
       status: "AVAILABLE",
       startAt: { $gt: now },
     },
@@ -160,6 +161,14 @@ export async function createAppointment(
         "The selected consultation mode is not supported for this slot.",
         400,
         "CONSULTATION_MODE_UNAVAILABLE",
+      );
+    }
+
+    if (existingSlot.currency.toUpperCase() !== "BDT") {
+      throw new AppError(
+        `This slot uses ${existingSlot.currency.toUpperCase()} and cannot be booked for SSLCommerz checkout. Please rebook using a BDT slot.`,
+        400,
+        "UNSUPPORTED_SLOT_CURRENCY",
       );
     }
 

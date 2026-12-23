@@ -221,19 +221,19 @@ export function validateCreateSlotInput(body: unknown): CreateSlotInput {
   const { fee, feeMinorUnits } = validateFee(record["fee"]);
 
   const rawCurrency = record["currency"];
-  let currency: SupportedCurrency = "USD";
+  let currency: SupportedCurrency = "BDT";
   if (rawCurrency !== undefined) {
     if (typeof rawCurrency !== "string") {
       throw new AppError(
-        `Field "currency" must be one of: ${SUPPORTED_CURRENCIES.join(", ")}.`,
+        'Field "currency" must be "BDT" for new slots.',
         400,
         "VALIDATION_ERROR",
       );
     }
     const normalized = rawCurrency.trim().toUpperCase();
-    if (!isSupportedCurrency(normalized)) {
+    if (!isSupportedCurrency(normalized) || normalized !== "BDT") {
       throw new AppError(
-        `Unsupported currency "${rawCurrency}". Supported currencies: ${SUPPORTED_CURRENCIES.join(", ")}.`,
+        `New slots must use BDT currency for SSLCommerz checkout (received "${normalized || rawCurrency}").`,
         400,
         "UNSUPPORTED_CURRENCY",
       );

@@ -142,7 +142,7 @@ const appointmentSchema = new Schema<IAppointment>(
       required: true,
       uppercase: true,
       trim: true,
-      default: "USD",
+      default: "BDT",
     },
     status: {
       type: String,

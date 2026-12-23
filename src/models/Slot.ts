@@ -104,7 +104,7 @@ const slotSchema = new Schema<ISlot>(
       required: true,
       uppercase: true,
       trim: true,
-      default: "USD",
+      default: "BDT",
     },
     status: {
       type: String,

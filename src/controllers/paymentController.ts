@@ -56,6 +56,13 @@ export const initiateSslcommerzPaymentController: RequestHandler = async (req, r
 
   const result = await initiateSslcommerzCheckout(patientId, appointmentId, idempotencyKey);
 
+  console.info("[CareSync][SSLCommerz] Checkout session ready", {
+    appointmentId,
+    tranId: result.tranId,
+    amountMinorUnits: result.payment.amountMinorUnits,
+    currency: result.payment.currency,
+  });
+
   const response: ApiSuccessResponse<typeof result> = {
     success: true,
     message: "SSLCommerz checkout session created.",

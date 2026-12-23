@@ -94,18 +94,54 @@ export function generateSslcommerzTranId(paymentId: string): string {
   return `CS-${shortId}-${timePart}-${randPart}`.slice(0, 30);
 }
 
+const MAX_DIAGNOSTIC_TEXT_LENGTH = 120;
+
+function sanitizeDiagnosticText(raw: string, maxLength = MAX_DIAGNOSTIC_TEXT_LENGTH): string {
+  return raw
+    .replace(/[\u0000-\u001F\u007F]+/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/(store_passwd|store_id|password|passwd|secret|token|val_id)\s*[:=]\s*\S+/gi, "$1=[REDACTED]")
+    .trim()
+    .slice(0, maxLength);
+}
+
 /**
- * Converts integer minor units (e.g. cents/paisa) to SSLCommerz decimal string.
+ * Validates that the currency is BDT for SSLCommerz checkout.
+ */
+export function assertSslcommerzCurrency(currency: string): "BDT" {
+  const normalized = typeof currency === "string" ? currency.trim().toUpperCase() : "";
+  if (normalized !== "BDT") {
+    throw new AppError(
+      `SSLCommerz checkout requires BDT currency (received "${normalized || "UNKNOWN"}").`,
+      400,
+      "UNSUPPORTED_PAYMENT_CURRENCY",
+    );
+  }
+  return "BDT";
+}
+
+/**
+ * Validates that amountMinorUnits is a safe positive integer and converts it
+ * to a 2-decimal major amount string for SSLCommerz.
+ * Merchant-specific min/max limits are enforced by SSLCommerz itself.
  */
 export function minorUnitsToMajorAmount(amountMinorUnits: number): string {
   if (!Number.isSafeInteger(amountMinorUnits) || amountMinorUnits <= 0) {
+    throw new AppError(
+      "Invalid payment amount for checkout. Amount must be greater than zero.",
+      400,
+      "INVALID_PAYMENT_AMOUNT",
+    );
+  }
+  const major = amountMinorUnits / 100;
+  if (!Number.isFinite(major) || major <= 0) {
     throw new AppError(
       "Invalid payment amount for checkout.",
       400,
       "INVALID_PAYMENT_AMOUNT",
     );
   }
-  return (amountMinorUnits / 100).toFixed(2);
+  return major.toFixed(2);
 }
 
 /**
@@ -223,17 +259,23 @@ export async function initiateSslcommerzSession(
 ): Promise<SslcommerzInitResult> {
   const baseUrl = getSslcommerzBaseUrl(input.config.isLive);
   const endpoint = `${baseUrl}/gwprocess/v4/api.php`;
+  const currency = assertSslcommerzCurrency(input.currency);
+  const totalAmount = minorUnitsToMajorAmount(input.amountMinorUnits);
+  const successUrl = `${input.config.backendUrl}/api/payments/sslcommerz/success`;
+  const failUrl = `${input.config.backendUrl}/api/payments/sslcommerz/fail`;
+  const cancelUrl = `${input.config.backendUrl}/api/payments/sslcommerz/cancel`;
+  const ipnUrl = `${input.config.backendUrl}/api/payments/sslcommerz/ipn`;
 
   const body = new URLSearchParams({
     store_id: input.config.storeId,
     store_passwd: input.config.storePassword,
-    total_amount: minorUnitsToMajorAmount(input.amountMinorUnits),
-    currency: input.currency.toUpperCase(),
+    total_amount: totalAmount,
+    currency,
     tran_id: input.tranId,
-    success_url: `${input.config.backendUrl}/api/payments/sslcommerz/success`,
-    fail_url: `${input.config.backendUrl}/api/payments/sslcommerz/fail`,
-    cancel_url: `${input.config.backendUrl}/api/payments/sslcommerz/cancel`,
-    ipn_url: `${input.config.backendUrl}/api/payments/sslcommerz/ipn`,
+    success_url: successUrl,
+    fail_url: failUrl,
+    cancel_url: cancelUrl,
+    ipn_url: ipnUrl,
     shipping_method: "NO",
     product_name: input.productName.slice(0, 100),
     product_category: "Healthcare",
@@ -245,6 +287,19 @@ export async function initiateSslcommerzSession(
     cus_postcode: "1205",
     cus_country: "Bangladesh",
     cus_phone: input.customerPhone.trim().slice(0, 20) || "01700000000",
+  });
+
+  console.info("[CareSync][SSLCommerz] Initiating checkout session", {
+    mode: input.config.isLive ? "live" : "sandbox",
+    endpoint,
+    tranId: input.tranId,
+    amountMinorUnits: input.amountMinorUnits,
+    total_amount: totalAmount,
+    currency,
+    successUrl,
+    failUrl,
+    cancelUrl,
+    ipnUrl,
   });
 
   let response: Response;
@@ -259,6 +314,11 @@ export async function initiateSslcommerzSession(
     });
   } catch (error) {
     const isTimeout = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+    console.error("[CareSync][SSLCommerz] Session initiation network error", {
+      tranId: input.tranId,
+      isTimeout,
+      errorName: error instanceof Error ? error.name : "unknown",
+    });
     throw new AppError(
       isTimeout
         ? "Payment gateway request timed out. Please try again."
@@ -269,6 +329,10 @@ export async function initiateSslcommerzSession(
   }
 
   if (!response.ok) {
+    console.error("[CareSync][SSLCommerz] Session initiation HTTP error", {
+      tranId: input.tranId,
+      httpStatus: response.status,
+    });
     throw new AppError(
       "SSLCommerz rejected the payment initiation request.",
       502,
@@ -280,6 +344,10 @@ export async function initiateSslcommerzSession(
   try {
     data = (await response.json()) as Record<string, unknown>;
   } catch {
+    console.error("[CareSync][SSLCommerz] Session initiation returned invalid JSON", {
+      tranId: input.tranId,
+      httpStatus: response.status,
+    });
     throw new AppError(
       "Payment gateway returned an unreadable response.",
       502,
@@ -288,9 +356,25 @@ export async function initiateSslcommerzSession(
   }
 
   const apiStatus = typeof data["status"] === "string" ? data["status"].toUpperCase() : "";
+  const failedReason =
+    typeof data["failedreason"] === "string" ? sanitizeDiagnosticText(data["failedreason"]) : "";
+  const hasGatewayPageUrl =
+    typeof data["GatewayPageURL"] === "string" && data["GatewayPageURL"].trim().length > 0;
+  const hasSessionKey =
+    typeof data["sessionkey"] === "string" && data["sessionkey"].trim().length > 0;
+
+  console.info("[CareSync][SSLCommerz] Session initiation response received", {
+    tranId: input.tranId,
+    httpStatus: response.status,
+    apiStatus,
+    hasGatewayPageUrl,
+    hasSessionKey,
+    ...(failedReason ? { failedReason } : {}),
+  });
+
   if (apiStatus !== "SUCCESS") {
     throw new AppError(
-      typeof data["failedreason"] === "string" && data["failedreason"].trim().length > 0
+      failedReason.length > 0
         ? "Unable to start SSLCommerz checkout session. Please verify gateway settings."
         : "SSLCommerz could not initialize the checkout session.",
       502,
@@ -381,7 +465,12 @@ export async function validateSslcommerzTransaction(
   const currency = currencyRaw.trim().toUpperCase();
   const amountMinorUnits = majorAmountToMinorUnits(data["amount"]);
 
-  if (amountMinorUnits === null) {
+  if (amountMinorUnits === null || amountMinorUnits <= 0) {
+    console.warn("[CareSync][SSLCommerz] Validation returned invalid amount", {
+      tranId,
+      status,
+      amountValid: false,
+    });
     throw new AppError(
       "SSLCommerz returned an invalid transaction amount.",
       409,
@@ -396,6 +485,14 @@ export async function validateSslcommerzTransaction(
       "PAYMENT_VERIFICATION_FAILED",
     );
   }
+
+  console.info("[CareSync][SSLCommerz] Validation response received", {
+    mode: config.isLive ? "live" : "sandbox",
+    tranId,
+    status,
+    amountMinorUnits,
+    currency,
+  });
 
   return {
     status,

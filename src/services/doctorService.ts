@@ -87,7 +87,7 @@ function toPublicDoctor(
     id: (doctor._id as Types.ObjectId).toString(),
     name: doctor.name,
     specialties: doctor.specialties ? [...doctor.specialties] : [],
-    currency: doctor.consultationCurrency ?? ("USD" as SupportedCurrency),
+    currency: doctor.consultationCurrency ?? ("BDT" as SupportedCurrency),
     createdAt: doctor.createdAt.toISOString(),
   };
 

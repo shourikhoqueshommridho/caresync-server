@@ -15,6 +15,27 @@ const READY_STATE_MAP: Record<number, DatabaseConnectionStatus> = {
 };
 
 let listenersRegistered = false;
+let activeConnectionPromise: Promise<void> | null = null;
+
+function sanitizeErrorMessage(error: unknown): string {
+  const raw =
+    error instanceof Error ? error.message : "Unknown database connection error.";
+  return raw.replace(/mongodb(?:\+srv)?:\/\/[^\s"']+/gi, "[REDACTED_MONGODB_URI]");
+}
+
+function logDatabaseEvent(
+  level: "log" | "error",
+  event: string,
+  meta: Record<string, string | number | boolean> = {},
+): void {
+  const payload = JSON.stringify({
+    scope: "caresync-database",
+    event,
+    ...meta,
+    timestamp: new Date().toISOString(),
+  });
+  console[level](payload);
+}
 
 function registerConnectionListeners(): void {
   if (listenersRegistered) {
@@ -22,15 +43,23 @@ function registerConnectionListeners(): void {
   }
 
   mongoose.connection.on("connected", () => {
-    console.log("[CareSync] MongoDB connected.");
+    logDatabaseEvent("log", "mongodb_connected", {
+      readyState: mongoose.connection.readyState,
+    });
   });
 
   mongoose.connection.on("disconnected", () => {
-    console.log("[CareSync] MongoDB disconnected.");
+    activeConnectionPromise = null;
+    logDatabaseEvent("log", "mongodb_disconnected", {
+      readyState: mongoose.connection.readyState,
+    });
   });
 
   mongoose.connection.on("error", (error: Error) => {
-    console.error("[CareSync] MongoDB connection error:", error.message);
+    logDatabaseEvent("error", "mongodb_error", {
+      errorName: error.name,
+      message: sanitizeErrorMessage(error),
+    });
   });
 
   listenersRegistered = true;
@@ -45,19 +74,43 @@ export async function connectDatabase(): Promise<void> {
     return;
   }
 
+  if (activeConnectionPromise) {
+    await activeConnectionPromise;
+    return;
+  }
+
   registerConnectionListeners();
 
   mongoose.set("strictQuery", true);
 
-  try {
-    await mongoose.connect(env.mongodbUri, {
-      serverSelectionTimeoutMS: 10000,
+  const startedAt = Date.now();
+  logDatabaseEvent("log", "mongodb_connect_attempt", {
+    readyState: mongoose.connection.readyState,
+  });
+
+  activeConnectionPromise = mongoose
+    .connect(env.mongodbUri, {
+      serverSelectionTimeoutMS: 5000,
+      connectTimeoutMS: 5000,
+    })
+    .then(() => {
+      logDatabaseEvent("log", "mongodb_connect_success", {
+        durationMs: Date.now() - startedAt,
+        readyState: mongoose.connection.readyState,
+      });
+    })
+    .catch((error: unknown) => {
+      activeConnectionPromise = null;
+      const sanitized = sanitizeErrorMessage(error);
+      logDatabaseEvent("error", "mongodb_connect_failure", {
+        durationMs: Date.now() - startedAt,
+        errorName: error instanceof Error ? error.name : "UnknownError",
+        message: sanitized,
+      });
+      throw new Error(`Failed to connect to MongoDB: ${sanitized}`);
     });
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Unknown database connection error.";
-    throw new Error(`Failed to connect to MongoDB: ${message}`);
-  }
+
+  await activeConnectionPromise;
 }
 
 export async function disconnectDatabase(): Promise<void> {

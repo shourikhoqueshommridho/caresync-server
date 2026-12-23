@@ -94,7 +94,7 @@ function slotInput(
   startTime: string,
   endTime: string,
   date = "2027-01-04",
-  currency: SupportedCurrency = "USD",
+  currency: SupportedCurrency = "BDT",
 ): CreateSlotInput {
   return {
     date,

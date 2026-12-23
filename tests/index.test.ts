@@ -10,6 +10,8 @@ import "./scheduleLock.test";
 import "./migration.test";
 import "./adminSafety.test";
 import "./paymentLifecycle.test";
+import "./sslcommerzSessionReuse.test";
+import "./sslcommerzCurrencyFlow.test";
 import "./aiHealthAssistant.test";
 import "./departmentSeed.test";
 import "./operatorDepartment.test";
