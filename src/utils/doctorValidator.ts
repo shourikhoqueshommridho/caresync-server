@@ -3,12 +3,15 @@ import {
   DOCTOR_SORT_VALUES,
   type DoctorListQuery,
   type DoctorSortValue,
+  type FeaturedDoctorsQuery,
 } from "../types/doctor";
 import { AppError } from "./appError";
 import { parsePositiveInteger, readSingleQueryString } from "./commonValidator";
 
 const MAX_SEARCH_LENGTH = 100;
 const MAX_FILTER_LENGTH = 150;
+export const DEFAULT_FEATURED_DOCTORS_LIMIT = 4;
+export const MAX_FEATURED_DOCTORS_LIMIT = 12;
 
 function parseFeeQuery(rawValue: string | undefined, fieldName: string): number | undefined {
   if (rawValue === undefined || rawValue.length === 0) {
@@ -30,6 +33,20 @@ function parseFeeQuery(rawValue: string | undefined, fieldName: string): number 
 
 function isDoctorSortValue(value: string): value is DoctorSortValue {
   return (DOCTOR_SORT_VALUES as readonly string[]).includes(value);
+}
+
+export function validateFeaturedDoctorsQuery(query: unknown): FeaturedDoctorsQuery {
+  const record =
+    typeof query === "object" && query !== null ? (query as Record<string, unknown>) : {};
+
+  const limit = parsePositiveInteger(
+    readSingleQueryString(record["limit"], "limit"),
+    "limit",
+    DEFAULT_FEATURED_DOCTORS_LIMIT,
+    MAX_FEATURED_DOCTORS_LIMIT,
+  );
+
+  return { limit };
 }
 
 export function validateDoctorListQuery(query: unknown): DoctorListQuery {

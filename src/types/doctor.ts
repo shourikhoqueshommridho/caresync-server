@@ -1,5 +1,4 @@
-import type { SupportedCurrency } from "./booking";
-import type { PaginationMeta } from "./booking";
+import type { ConsultationMode, PaginationMeta, SupportedCurrency } from "./booking";
 import type { PublicProfessionalProfile } from "./doctorProfile";
 
 export const DOCTOR_SORT_VALUES = [
@@ -32,6 +31,29 @@ export interface PublicDoctor {
   /** Present only when the doctor has an Admin-approved professional profile snapshot. */
   professionalProfile?: PublicProfessionalProfile;
   createdAt: string;
+}
+
+/** Minimal public projection for homepage Featured Doctors, sourced strictly from approvedSnapshot. */
+export interface FeaturedDoctor {
+  id: string;
+  name: string;
+  profileImage?: string;
+  department?: DoctorDepartmentRef;
+  designation?: string;
+  specialties: string[];
+  yearsOfExperience?: number;
+  consultationModes: ConsultationMode[];
+  consultationFeeMinorUnits?: number;
+  currency?: SupportedCurrency;
+  verifiedAt?: string;
+}
+
+export interface FeaturedDoctorsQuery {
+  limit: number;
+}
+
+export interface FeaturedDoctorsResponseData {
+  doctors: FeaturedDoctor[];
 }
 
 export interface DoctorListQuery {

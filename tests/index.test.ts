@@ -21,4 +21,5 @@ import "./contact.test";
 import "./cronCleanup.test";
 import "./avatarUpload.test";
 import "./consultationPricing.test";
+import "./featuredDoctors.test";
 import "./testDatabaseSafety.test";

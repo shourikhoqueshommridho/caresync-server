@@ -1,8 +1,32 @@
 import type { RequestHandler } from "express";
-import { getDoctorById, listDoctors } from "../services/doctorService";
+import { getDoctorById, listDoctors, listFeaturedDoctors } from "../services/doctorService";
 import type { ApiSuccessResponse } from "../types/api";
-import type { DoctorListResponseData, DoctorResponseData } from "../types/doctor";
-import { validateDoctorIdParam, validateDoctorListQuery } from "../utils/doctorValidator";
+import type {
+  DoctorListResponseData,
+  DoctorResponseData,
+  FeaturedDoctorsResponseData,
+} from "../types/doctor";
+import {
+  validateDoctorIdParam,
+  validateDoctorListQuery,
+  validateFeaturedDoctorsQuery,
+} from "../utils/doctorValidator";
+
+export const listFeaturedDoctorsController: RequestHandler = async (req, res, next) => {
+  try {
+    const query = validateFeaturedDoctorsQuery(req.query);
+    const data = await listFeaturedDoctors(query);
+    const payload: ApiSuccessResponse<FeaturedDoctorsResponseData> = {
+      success: true,
+      message: "Featured doctors retrieved successfully.",
+      data,
+    };
+    res.setHeader("Cache-Control", "no-store");
+    res.status(200).json(payload);
+  } catch (error) {
+    next(error);
+  }
+};
 
 export const listDoctorsController: RequestHandler = async (req, res, next) => {
   try {
