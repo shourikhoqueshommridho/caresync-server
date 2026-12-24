@@ -24,4 +24,5 @@ import "./consultationPricing.test";
 import "./featuredDoctors.test";
 import "./paymentReceipt.test";
 import "./clinicalRecords.test";
+import "./adminAnalytics.test";
 import "./testDatabaseSafety.test";
