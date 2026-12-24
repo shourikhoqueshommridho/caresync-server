@@ -17,10 +17,35 @@ import {
   adminUpdateUserRoleController,
   adminUpdateUserStatusController,
 } from "../controllers/adminUserController";
+import {
+  adminApproveDoctorVerificationController,
+  adminGetDoctorVerificationController,
+  adminListDoctorVerificationsController,
+  adminRejectDoctorVerificationController,
+} from "../controllers/doctorProfileController";
 import { adminModerateReviewController } from "../controllers/reviewController";
 import { authenticate, requireAdmin } from "../middlewares/authMiddleware";
+import { createRateLimiter, getClientIp } from "../middlewares/rateLimiter";
 
 const adminRoutes = Router();
+
+// Uses the shared distributed rate limiter in production (fail-closed on Redis
+// outage) and falls back to process-local memory in development/test.
+const adminVerificationReadLimiter = createRateLimiter({
+  keyPrefix: "admin-doctor-verification-read",
+  windowMs: 15 * 60 * 1000,
+  max: 120,
+  keyFromRequest: (req) => `${getClientIp(req)}:${req.user?.id ?? "-"}`,
+  message: "Too many doctor verification read requests. Please try again later.",
+});
+
+const adminVerificationWriteLimiter = createRateLimiter({
+  keyPrefix: "admin-doctor-verification-write",
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  keyFromRequest: (req) => `${getClientIp(req)}:${req.user?.id ?? "-"}`,
+  message: "Too many doctor verification review actions. Please try again later.",
+});
 
 // All admin routes require a verified access token and ADMIN role read from the database.
 adminRoutes.use(authenticate, requireAdmin);
@@ -29,6 +54,28 @@ adminRoutes.use(authenticate, requireAdmin);
 adminRoutes.get("/operators", getOperators);
 adminRoutes.patch("/operators/:operatorId/approve", approveOperatorController);
 adminRoutes.patch("/operators/:operatorId/reject", rejectOperatorController);
+
+// Doctor professional profile credential verification workflow (separate from operator approval).
+adminRoutes.get(
+  "/doctor-verifications",
+  adminVerificationReadLimiter,
+  adminListDoctorVerificationsController,
+);
+adminRoutes.get(
+  "/doctor-verifications/:operatorId",
+  adminVerificationReadLimiter,
+  adminGetDoctorVerificationController,
+);
+adminRoutes.patch(
+  "/doctor-verifications/:operatorId/approve",
+  adminVerificationWriteLimiter,
+  adminApproveDoctorVerificationController,
+);
+adminRoutes.patch(
+  "/doctor-verifications/:operatorId/reject",
+  adminVerificationWriteLimiter,
+  adminRejectDoctorVerificationController,
+);
 
 // Department management.
 adminRoutes.get("/departments", adminListDepartments);

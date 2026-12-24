@@ -46,6 +46,10 @@ export interface AppEnv {
   geminiMaxOutputTokens: number;
   aiRateLimitMax: number;
   aiRateLimitWindowMs: number;
+  upstashRedisRestUrl?: string;
+  upstashRedisRestToken?: string;
+  cronSecret?: string;
+  imgbbApiKey?: string;
 }
 
 const TOKEN_EXPIRY_PATTERN = /^\d+(ms|s|m|h|d|w|y)?$/;
@@ -358,6 +362,80 @@ function parseOptionalUrl(
   return trimmed;
 }
 
+export function parseOptionalCronSecret(
+  rawValue: string | undefined,
+): string | undefined {
+  const trimmed = rawValue?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+
+  if (trimmed.length < 32) {
+    throw new Error(
+      "Invalid CRON_SECRET: must be at least 32 characters long.",
+    );
+  }
+
+  return trimmed;
+}
+
+export function parseUpstashRedisConfig(
+  rawUrl: string | undefined,
+  rawToken: string | undefined,
+  nodeEnv: NodeEnvironment,
+): { upstashRedisRestUrl?: string; upstashRedisRestToken?: string } {
+  const url = rawUrl?.trim();
+  const token = rawToken?.trim();
+
+  if (!url && !token) {
+    return {};
+  }
+
+  if (!url) {
+    throw new Error(
+      "Invalid Redis configuration: UPSTASH_REDIS_REST_TOKEN is set without UPSTASH_REDIS_REST_URL.",
+    );
+  }
+
+  if (!token) {
+    throw new Error(
+      "Invalid Redis configuration: UPSTASH_REDIS_REST_URL is set without UPSTASH_REDIS_REST_TOKEN.",
+    );
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(
+      "Invalid UPSTASH_REDIS_REST_URL: expected a valid HTTPS URL.",
+    );
+  }
+
+  if (nodeEnv === "production" && parsed.protocol !== "https:") {
+    throw new Error(
+      "Invalid UPSTASH_REDIS_REST_URL: HTTPS is required in production.",
+    );
+  }
+
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error(
+      "Invalid UPSTASH_REDIS_REST_URL: only https:// (or http:// in non-production) URLs are allowed.",
+    );
+  }
+
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw new Error(
+      "Invalid UPSTASH_REDIS_REST_URL: embedded credentials are not allowed.",
+    );
+  }
+
+  return {
+    upstashRedisRestUrl: url.replace(/\/+$/, ""),
+    upstashRedisRestToken: token,
+  };
+}
+
 function parseReservationTtlMinutes(rawValue: string | undefined): number {
   const trimmed = rawValue?.trim();
   if (!trimmed) {
@@ -410,6 +488,13 @@ const sslcommerzFrontendUrl = parseOptionalUrl(
   process.env["SSLCOMMERZ_FRONTEND_URL"],
   "SSLCOMMERZ_FRONTEND_URL",
 );
+const upstashRedisConfig = parseUpstashRedisConfig(
+  process.env["UPSTASH_REDIS_REST_URL"],
+  process.env["UPSTASH_REDIS_REST_TOKEN"],
+  nodeEnv,
+);
+const cronSecret = parseOptionalCronSecret(process.env["CRON_SECRET"]);
+const imgbbApiKey = parseOptionalString(process.env["IMGBB_API_KEY"]);
 
 export const env: AppEnv = {
   port: parsePort(process.env["PORT"]),
@@ -496,4 +581,7 @@ export const env: AppEnv = {
     1_000,
     24 * 60 * 60 * 1000,
   ),
+  ...upstashRedisConfig,
+  ...(cronSecret !== undefined ? { cronSecret } : {}),
+  ...(imgbbApiKey !== undefined ? { imgbbApiKey } : {}),
 };

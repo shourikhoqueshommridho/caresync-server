@@ -12,8 +12,24 @@ const app: Express = express();
 app.disable("x-powered-by");
 app.set("trust proxy", env.trustProxy);
 
+export function isAvatarUploadRequest(method: string, path: string): boolean {
+  return (
+    method.toUpperCase() === "POST" &&
+    path.replace(/\/+$/, "").toLowerCase() === "/api/profile/me/avatar"
+  );
+}
+
 // Request parsing & CORS
-app.use(express.json({ limit: "1mb" }));
+// Keep the strict 1mb JSON limit globally; exempt only POST /api/profile/me/avatar,
+// which applies its own auth/rate-limit-gated 3mb JSON parser for 2mb images.
+const defaultJsonParser = express.json({ limit: "1mb" });
+app.use((req, res, next) => {
+  if (isAvatarUploadRequest(req.method, req.path)) {
+    next();
+    return;
+  }
+  defaultJsonParser(req, res, next);
+});
 app.use(express.urlencoded({ extended: true }));
 app.use(corsMiddleware);
 

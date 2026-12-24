@@ -18,6 +18,7 @@ export interface IAppointment {
   operatorId: Types.ObjectId;
   slotId: Types.ObjectId;
   consultationMode: ConsultationMode;
+  consultationModes?: ConsultationMode[];
   date: string; // YYYY-MM-DD in slot timezone
   startTime: string; // HH:mm (24h) in slot timezone
   endTime: string; // HH:mm (24h) in slot timezone
@@ -64,6 +65,16 @@ const appointmentSchema = new Schema<IAppointment>(
       type: String,
       enum: CONSULTATION_MODES,
       required: [true, "Consultation mode is required."],
+    },
+    consultationModes: {
+      type: [String],
+      enum: CONSULTATION_MODES,
+      default: undefined,
+      validate: {
+        validator: (value: string[] | undefined) =>
+          value === undefined || value.length > 0,
+        message: "consultationModes must contain at least one mode when provided.",
+      },
     },
     date: {
       type: String,
@@ -212,6 +223,10 @@ export function toSafeAppointment(appointment: AppointmentDocument): SafeAppoint
     operatorId: appointment.operatorId.toString(),
     slotId: appointment.slotId.toString(),
     consultationMode: appointment.consultationMode,
+    consultationModes:
+      appointment.consultationModes && appointment.consultationModes.length > 0
+        ? [...appointment.consultationModes]
+        : [appointment.consultationMode],
     date: appointment.date,
     startTime: appointment.startTime,
     endTime: appointment.endTime,

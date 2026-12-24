@@ -10,6 +10,8 @@ import type {
   DoctorSortValue,
   PublicDoctor,
 } from "../types/doctor";
+import type { PublicProfessionalProfile } from "../types/doctorProfile";
+import { loadApprovedProfessionalProfilesMap } from "./doctorProfileService";
 import { escapeRegex } from "../utils/adminValidator";
 import { AppError } from "../utils/appError";
 import { buildPagination } from "../utils/pagination";
@@ -82,9 +84,11 @@ async function buildFilter(query: DoctorListQuery): Promise<Record<string, unkno
 function toPublicDoctor(
   doctor: UserDocument,
   departmentsById: Map<string, DepartmentDocument>,
+  professionalProfilesById: Map<string, PublicProfessionalProfile>,
 ): PublicDoctor {
+  const id = (doctor._id as Types.ObjectId).toString();
   const result: PublicDoctor = {
-    id: (doctor._id as Types.ObjectId).toString(),
+    id,
     name: doctor.name,
     specialties: doctor.specialties ? [...doctor.specialties] : [],
     currency: doctor.consultationCurrency ?? ("BDT" as SupportedCurrency),
@@ -113,6 +117,10 @@ function toPublicDoctor(
       };
       result.department = ref;
     }
+  }
+  const professionalProfile = professionalProfilesById.get(id);
+  if (professionalProfile) {
+    result.professionalProfile = professionalProfile;
   }
 
   return result;
@@ -146,9 +154,15 @@ export async function listDoctors(query: DoctorListQuery): Promise<DoctorListRes
     User.countDocuments(filter),
   ]);
 
-  const departmentsById = await loadDepartments(doctors);
+  const doctorIds = doctors.map((doctor) => doctor._id as Types.ObjectId);
+  const [departmentsById, professionalProfilesById] = await Promise.all([
+    loadDepartments(doctors),
+    loadApprovedProfessionalProfilesMap(doctorIds),
+  ]);
   return {
-    doctors: doctors.map((doctor) => toPublicDoctor(doctor, departmentsById)),
+    doctors: doctors.map((doctor) =>
+      toPublicDoctor(doctor, departmentsById, professionalProfilesById),
+    ),
     pagination: buildPagination(query.page, query.limit, total),
   };
 }
@@ -161,13 +175,15 @@ export async function getDoctorById(id: string): Promise<DoctorResponseData> {
     throw new AppError("Doctor not found or unavailable.", 404, "DOCTOR_NOT_FOUND");
   }
 
+  const doctorObjectId = doctor._id as Types.ObjectId;
   const departmentIds = doctor.departmentId !== undefined ? [doctor.departmentId] : [];
-  const departments = departmentIds.length
-    ? await Department.find({ _id: { $in: departmentIds } })
-    : [];
+  const [departments, professionalProfilesById] = await Promise.all([
+    departmentIds.length ? Department.find({ _id: { $in: departmentIds } }) : Promise.resolve([]),
+    loadApprovedProfessionalProfilesMap([doctorObjectId]),
+  ]);
   const departmentsById = new Map(
     departments.map((department) => [(department._id as Types.ObjectId).toString(), department]),
   );
 
-  return { doctor: toPublicDoctor(doctor, departmentsById) };
+  return { doctor: toPublicDoctor(doctor, departmentsById, professionalProfilesById) };
 }

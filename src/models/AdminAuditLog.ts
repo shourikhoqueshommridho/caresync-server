@@ -1,4 +1,4 @@
-import { Schema, model, type HydratedDocument, type Types } from "mongoose";
+import { Schema, model, type ClientSession, type HydratedDocument, type Types } from "mongoose";
 
 export interface IAdminAuditLog {
   actorId: Types.ObjectId;
@@ -55,6 +55,7 @@ export async function recordAdminAction(
   targetType: string,
   targetId: string,
   details?: Record<string, unknown>,
+  session?: ClientSession,
 ): Promise<void> {
   const entry: IAdminAuditLog = {
     actorId,
@@ -67,5 +68,9 @@ export async function recordAdminAction(
   if (details !== undefined) {
     entry.details = details;
   }
-  await AdminAuditLog.create(entry);
+  if (session) {
+    await AdminAuditLog.create([entry], { session });
+  } else {
+    await AdminAuditLog.create(entry);
+  }
 }

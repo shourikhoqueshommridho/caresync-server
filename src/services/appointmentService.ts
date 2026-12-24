@@ -24,6 +24,7 @@ import {
   getRequiredSourceStatusForTransition,
   isPendingPaymentOnly,
 } from "../utils/appointmentLifecycle";
+import { calculateConsultationFeeFromModes } from "../utils/consultationPricing";
 import { releaseExpiredReservationsForSlot } from "./reservationCleanupService";
 
 function isDuplicateKeyError(error: unknown): boolean {
@@ -109,14 +110,20 @@ export async function createAppointment(
     now.getTime() + env.reservationTtlMinutes * 60_000,
   );
 
-  // Atomically reserve the slot only if it is AVAILABLE, BDT-denominated, in the future, and matches criteria.
+  // Authoritatively derive and validate mode-based BDT pricing server-side.
+  // Client-supplied fee/amount/currency fields are never trusted.
+  const requestedModes = input.consultationModes ?? [input.consultationMode];
+  const pricing = calculateConsultationFeeFromModes(requestedModes);
+  const primaryMode = pricing.consultationModes[0]!;
+
+  // Atomically reserve the slot only if it is AVAILABLE, BDT-denominated, in the future, and supports all selected modes.
   const reservedSlot = await Slot.findOneAndUpdate(
     {
       _id: input.slotId,
       operatorId: input.operatorId,
       date: input.date,
       startTime: input.startTime,
-      consultationModes: input.consultationMode,
+      consultationModes: { $all: pricing.consultationModes },
       currency: "BDT",
       status: "AVAILABLE",
       startAt: { $gt: now },
@@ -156,9 +163,13 @@ export async function createAppointment(
       );
     }
 
-    if (!existingSlot.consultationModes.includes(input.consultationMode)) {
+    if (
+      !pricing.consultationModes.every((mode) =>
+        existingSlot.consultationModes.includes(mode),
+      )
+    ) {
       throw new AppError(
-        "The selected consultation mode is not supported for this slot.",
+        "One or more selected consultation modes are not supported for this slot.",
         400,
         "CONSULTATION_MODE_UNAVAILABLE",
       );
@@ -189,12 +200,14 @@ export async function createAppointment(
 
   try {
     // Appointment starts in PENDING_PAYMENT with UNPAID paymentStatus.
-    // Price, currency, timezone, and UTC timestamps always come from the DB slot.
+    // Price and BDT currency are calculated authoritatively from the selected consultation mode(s).
+    // Timezone and UTC timestamps always come from the DB slot.
     const appointment = await Appointment.create({
       patientId: new Types.ObjectId(patientId),
       operatorId: reservedSlot.operatorId,
       slotId: reservedSlot._id as Types.ObjectId,
-      consultationMode: input.consultationMode,
+      consultationMode: primaryMode,
+      consultationModes: pricing.consultationModes,
       date: reservedSlot.date,
       startTime: reservedSlot.startTime,
       endTime: reservedSlot.endTime,
@@ -205,9 +218,9 @@ export async function createAppointment(
       patientEmail: input.patientEmail,
       patientPhone: input.patientPhone,
       reason: input.reason,
-      fee: reservedSlot.fee,
-      feeMinorUnits: reservedSlot.feeMinorUnits,
-      currency: reservedSlot.currency,
+      fee: pricing.fee,
+      feeMinorUnits: pricing.feeMinorUnits,
+      currency: pricing.currency,
       status: "PENDING_PAYMENT",
       paymentStatus: "UNPAID",
       reservationToken,

@@ -155,7 +155,7 @@ describe("contact rate limiter", () => {
         max: 5,
         message: "Too many contact submissions. Please wait a while and try again.",
       },
-      { clock: () => now },
+      { clock: () => now, nodeEnv: "test", redisConfigured: false },
     );
 
     const state: {

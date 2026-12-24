@@ -58,6 +58,7 @@ export interface SafeAppointment {
   operatorId: string;
   slotId: string;
   consultationMode: ConsultationMode;
+  consultationModes?: ConsultationMode[];
   date: string;
   startTime: string;
   endTime: string;
@@ -103,6 +104,7 @@ export interface CreateAppointmentInput {
   operatorId: string;
   slotId: string;
   consultationMode: ConsultationMode;
+  consultationModes?: ConsultationMode[];
   date: string;
   startTime: string;
   patientName: string;

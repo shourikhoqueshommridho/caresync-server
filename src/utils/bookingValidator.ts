@@ -17,6 +17,7 @@ import {
   type TransitionableAppointmentStatus,
 } from "../types/booking";
 import { AppError } from "./appError";
+import { normalizeConsultationModes } from "./consultationPricing";
 import { assertValidIanaTimezone, zonedDateTimeToUtc } from "./timezone";
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
@@ -317,14 +318,29 @@ export function validateCreateAppointmentInput(body: unknown): CreateAppointment
     "INVALID_SLOT_ID",
   );
 
-  const rawMode = readRequiredString(record, "consultationMode");
-  if (!isConsultationMode(rawMode)) {
-    throw new AppError(
-      `Invalid consultationMode. Allowed values: ${CONSULTATION_MODES.join(", ")}.`,
-      400,
-      "VALIDATION_ERROR",
-    );
+  const rawModes = record["consultationModes"];
+  let consultationModes: ConsultationMode[];
+  if (rawModes !== undefined) {
+    if (!Array.isArray(rawModes) || rawModes.length === 0) {
+      throw new AppError(
+        `Field "consultationModes" must be a non-empty array containing: ${CONSULTATION_MODES.join(", ")}.`,
+        400,
+        "VALIDATION_ERROR",
+      );
+    }
+    consultationModes = normalizeConsultationModes(rawModes as string[]);
+  } else {
+    const rawMode = readRequiredString(record, "consultationMode");
+    if (!isConsultationMode(rawMode)) {
+      throw new AppError(
+        `Invalid consultationMode. Allowed values: ${CONSULTATION_MODES.join(", ")}.`,
+        400,
+        "VALIDATION_ERROR",
+      );
+    }
+    consultationModes = [rawMode];
   }
+  const primaryMode = consultationModes[0]!;
 
   const date = assertValidDate(readRequiredString(record, "date"));
   const startTime = assertValidTime(readRequiredString(record, "startTime"), "startTime");
@@ -361,7 +377,8 @@ export function validateCreateAppointmentInput(body: unknown): CreateAppointment
   return {
     operatorId,
     slotId,
-    consultationMode: rawMode,
+    consultationMode: primaryMode,
+    consultationModes,
     date,
     startTime,
     patientName,

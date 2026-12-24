@@ -1,5 +1,6 @@
 import type { SupportedCurrency } from "./booking";
 import type { PaginationMeta } from "./booking";
+import type { PublicProfessionalProfile } from "./doctorProfile";
 
 export const DOCTOR_SORT_VALUES = [
   "name",
@@ -28,6 +29,8 @@ export interface PublicDoctor {
   specialties: string[];
   consultationFeeMinorUnits?: number;
   currency: SupportedCurrency;
+  /** Present only when the doctor has an Admin-approved professional profile snapshot. */
+  professionalProfile?: PublicProfessionalProfile;
   createdAt: string;
 }
 
