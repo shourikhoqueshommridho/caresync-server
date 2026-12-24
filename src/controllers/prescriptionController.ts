@@ -55,7 +55,7 @@ export const getOperatorPrescriptionsController: RequestHandler = async (
     Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 50) : 20;
 
   const data = await listOperatorPrescriptions(operatorId, {
-    appointmentId,
+    ...(appointmentId ? { appointmentId } : {}),
     page,
     limit,
   });

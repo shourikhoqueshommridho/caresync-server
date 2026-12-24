@@ -1168,17 +1168,23 @@ export async function getPatientPaymentReceipt(
 
   assertPaymentReceiptEligible(payment, patientId);
 
-  const [appointment, doctorUser, patientUser, doctorProfile] = await Promise.all([
+  const [appointment, patientUser] = await Promise.all([
     Appointment.findById(payment.appointmentId).select(
       "date startTime endTime timezone consultationMode consultationModes status patientName operatorId",
     ),
-    User.findById(payment.operatorId).select("name"),
     User.findById(payment.patientId).select("name"),
-    DoctorProfessionalProfile.findOne({
-      operatorId: payment.operatorId,
-      verificationStatus: "APPROVED",
-    }).select("approvedSnapshot.designation"),
   ]);
+
+  const doctorOperatorId = payment.operatorId ?? appointment?.operatorId;
+  const [doctorUser, doctorProfile] = doctorOperatorId
+    ? await Promise.all([
+        User.findById(doctorOperatorId).select("name"),
+        DoctorProfessionalProfile.findOne({
+          operatorId: doctorOperatorId,
+          verificationStatus: "APPROVED",
+        }).select("approvedSnapshot.designation"),
+      ])
+    : [null, null];
 
   const resolvedModes: string[] = Array.isArray(appointment?.consultationModes)
     ? appointment.consultationModes
