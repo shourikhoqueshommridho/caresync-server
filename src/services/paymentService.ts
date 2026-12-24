@@ -1,8 +1,10 @@
 import crypto from "node:crypto";
 import mongoose, { Types, type ClientSession } from "mongoose";
 import { Appointment } from "../models/Appointment";
+import { DoctorProfessionalProfile } from "../models/DoctorProfessionalProfile";
 import { Payment, toSafePayment, type PaymentDocument } from "../models/Payment";
 import { Slot } from "../models/Slot";
+import { User } from "../models/User";
 import type { PaginationMeta } from "../types/booking";
 import {
   PRE_PAID_PAYMENT_STATUSES,
@@ -12,6 +14,7 @@ import {
 } from "../types/payment";
 import { AppError } from "../utils/appError";
 import { buildPagination } from "../utils/pagination";
+import { CONSULTATION_MODE_FEE_MINOR_UNITS } from "../utils/consultationPricing";
 import {
   canMarkPaymentPaid,
   doesVerifiedEvidenceMatchPayment,
@@ -1038,5 +1041,191 @@ export async function getPatientPaymentByTranId(
           appointmentPaymentStatus: appointment.paymentStatus,
         }
       : {}),
+  };
+}
+
+export interface PaymentReceiptFeeLine {
+  label: string;
+  amountMinorUnits: number;
+  amount: number;
+}
+
+export interface PaymentReceiptData {
+  receiptNumber: string;
+  paymentId: string;
+  transactionId: string;
+  provider: string;
+  status: "PAID";
+  currency: string;
+  amountMinorUnits: number;
+  amount: number;
+  paidAt: string;
+  createdAt: string;
+  reconciliationStatus: string;
+  patient: {
+    name: string;
+  };
+  doctor: {
+    name: string;
+    designation?: string;
+  };
+  appointment: {
+    id: string;
+    date: string;
+    startTime: string;
+    endTime: string;
+    timezone: string;
+    consultationMode: string;
+    consultationModes: string[];
+    status: string;
+  };
+  feeBreakdown: PaymentReceiptFeeLine[];
+}
+
+const CONSULTATION_MODE_LABELS: Readonly<Record<string, string>> = {
+  video: "Video Consultation Fee",
+  "in-person": "In-Person Consultation Fee",
+};
+
+export function assertPaymentReceiptEligible(
+  payment: Pick<PaymentDocument, "patientId" | "status">,
+  patientId: string,
+): void {
+  if (payment.patientId.toString() !== patientId) {
+    throw new AppError(
+      "You do not have permission to download this payment receipt.",
+      403,
+      "FORBIDDEN",
+    );
+  }
+
+  if (payment.status !== "PAID") {
+    throw new AppError(
+      "Receipts are only available for verified PAID payments.",
+      409,
+      "RECEIPT_NOT_AVAILABLE",
+    );
+  }
+}
+
+export function buildReceiptFeeBreakdown(
+  amountMinorUnits: number,
+  consultationModes: readonly string[],
+): PaymentReceiptFeeLine[] {
+  const uniqueModes = Array.from(
+    new Set(consultationModes.filter((mode) => mode === "video" || mode === "in-person")),
+  );
+
+  if (uniqueModes.length > 0) {
+    const lines: PaymentReceiptFeeLine[] = uniqueModes.map((mode) => {
+      const modeAmountMinor = CONSULTATION_MODE_FEE_MINOR_UNITS[mode];
+      return {
+        label: CONSULTATION_MODE_LABELS[mode] ?? "Consultation Fee",
+        amountMinorUnits: modeAmountMinor,
+        amount: modeAmountMinor / 100,
+      };
+    });
+    const sumMinor = lines.reduce((sum, line) => sum + line.amountMinorUnits, 0);
+    if (sumMinor === amountMinorUnits) {
+      return lines;
+    }
+  }
+
+  return [
+    {
+      label: "Consultation Fee",
+      amountMinorUnits,
+      amount: amountMinorUnits / 100,
+    },
+  ];
+}
+
+export function buildReceiptNumber(paymentId: string, transactionId: string): string {
+  const rawSource = transactionId.trim() || paymentId.trim();
+  const normalized = rawSource.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  const suffix = normalized.length > 10 ? normalized.slice(-10) : normalized;
+  return `CS-RCPT-${suffix || paymentId.slice(-8).toUpperCase()}`;
+}
+
+/**
+ * Returns authoritative receipt data for a verified PAID payment belonging
+ * to the authenticated patient. Never exposes draft/private doctor fields or
+ * another patient's payment details.
+ */
+export async function getPatientPaymentReceipt(
+  patientId: string,
+  paymentId: string,
+): Promise<PaymentReceiptData> {
+  const trimmedPaymentId = paymentId.trim();
+  if (!Types.ObjectId.isValid(trimmedPaymentId)) {
+    throw new AppError("Invalid payment ID.", 400, "INVALID_PAYMENT_ID");
+  }
+
+  const payment = await Payment.findById(trimmedPaymentId);
+  if (!payment) {
+    throw new AppError("Payment transaction not found.", 404, "PAYMENT_NOT_FOUND");
+  }
+
+  assertPaymentReceiptEligible(payment, patientId);
+
+  const [appointment, doctorUser, patientUser, doctorProfile] = await Promise.all([
+    Appointment.findById(payment.appointmentId).select(
+      "date startTime endTime timezone consultationMode consultationModes status patientName operatorId",
+    ),
+    User.findById(payment.operatorId).select("name"),
+    User.findById(payment.patientId).select("name"),
+    DoctorProfessionalProfile.findOne({
+      operatorId: payment.operatorId,
+      verificationStatus: "APPROVED",
+    }).select("approvedSnapshot.designation"),
+  ]);
+
+  const resolvedModes: string[] = Array.isArray(appointment?.consultationModes)
+    ? appointment.consultationModes
+    : appointment?.consultationMode
+      ? [appointment.consultationMode]
+      : [];
+
+  const canonicalModes = Array.from(
+    new Set(resolvedModes.filter((mode) => mode.trim().length > 0)),
+  );
+  const primaryMode = appointment?.consultationMode ?? canonicalModes[0] ?? "in-person";
+
+  const resolvedPaymentId = (payment._id as Types.ObjectId).toString();
+  const transactionId = payment.providerReference ?? resolvedPaymentId;
+  const designation = doctorProfile?.approvedSnapshot?.designation?.trim() || undefined;
+  const paidAtDate = payment.verifiedAt ?? payment.updatedAt ?? payment.createdAt;
+  const createdAtDate = payment.createdAt ?? paidAtDate;
+
+  return {
+    receiptNumber: buildReceiptNumber(resolvedPaymentId, transactionId),
+    paymentId: resolvedPaymentId,
+    transactionId,
+    provider: payment.provider,
+    status: "PAID",
+    currency: payment.currency,
+    amountMinorUnits: payment.amountMinorUnits,
+    amount: payment.amountMinorUnits / 100,
+    paidAt: paidAtDate.toISOString(),
+    createdAt: createdAtDate.toISOString(),
+    reconciliationStatus: payment.reconciliationStatus,
+    patient: {
+      name: appointment?.patientName?.trim() || patientUser?.name?.trim() || "Patient",
+    },
+    doctor: {
+      name: doctorUser?.name?.trim() || "Specialist",
+      ...(designation ? { designation } : {}),
+    },
+    appointment: {
+      id: payment.appointmentId.toString(),
+      date: appointment?.date ?? "",
+      startTime: appointment?.startTime ?? "",
+      endTime: appointment?.endTime ?? "",
+      timezone: appointment?.timezone ?? "Asia/Dhaka",
+      consultationMode: primaryMode,
+      consultationModes: canonicalModes,
+      status: appointment?.status ?? "CONFIRMED",
+    },
+    feeBreakdown: buildReceiptFeeBreakdown(payment.amountMinorUnits, canonicalModes),
   };
 }

@@ -2,6 +2,7 @@ import type { RequestHandler } from "express";
 import { Types } from "mongoose";
 import {
   getPatientPaymentByTranId,
+  getPatientPaymentReceipt,
   initiateSslcommerzCheckout,
   listPatientPayments,
   processSslcommerzCancelCallback,
@@ -209,6 +210,19 @@ export const getMyPaymentStatusByTranIdController: RequestHandler = async (req, 
   const response: ApiSuccessResponse<typeof data> = {
     success: true,
     message: "Payment status retrieved.",
+    data,
+  };
+  res.status(200).json(response);
+};
+
+export const getMyPaymentReceiptController: RequestHandler = async (req, res) => {
+  const patientId = getAuthenticatedUserId(req);
+  const paymentId = typeof req.params["paymentId"] === "string" ? req.params["paymentId"] : "";
+  const data = await getPatientPaymentReceipt(patientId, paymentId);
+
+  const response: ApiSuccessResponse<typeof data> = {
+    success: true,
+    message: "Payment receipt retrieved.",
     data,
   };
   res.status(200).json(response);

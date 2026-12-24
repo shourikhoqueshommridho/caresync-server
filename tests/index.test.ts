@@ -22,4 +22,6 @@ import "./cronCleanup.test";
 import "./avatarUpload.test";
 import "./consultationPricing.test";
 import "./featuredDoctors.test";
+import "./paymentReceipt.test";
+import "./clinicalRecords.test";
 import "./testDatabaseSafety.test";

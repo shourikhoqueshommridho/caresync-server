@@ -1,6 +1,7 @@
 import { Router } from "express";
 import {
   getMyPaymentsController,
+  getMyPaymentReceiptController,
   getMyPaymentStatusByTranIdController,
   initiateSslcommerzPaymentController,
   sslcommerzCancelCallbackController,
@@ -25,6 +26,12 @@ paymentRoutes.get(
   authenticate,
   requirePatient,
   getMyPaymentStatusByTranIdController,
+);
+paymentRoutes.get(
+  "/:paymentId/receipt",
+  authenticate,
+  requirePatient,
+  getMyPaymentReceiptController,
 );
 
 // Public gateway callback & server-to-server IPN endpoints.
