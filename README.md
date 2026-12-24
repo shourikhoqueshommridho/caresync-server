@@ -142,8 +142,12 @@ Variable names verified from `src/config/env.ts` (values intentionally omitted):
 | `GEMINI_MAX_OUTPUT_TOKENS` | Optional | Maximum tokens returned per AI completion. |
 | `AI_RATE_LIMIT_MAX` | Optional | Max AI Health Assistant requests per window per IP. |
 | `AI_RATE_LIMIT_WINDOW_MS` | Optional | AI rate-limit window duration in milliseconds. |
+| `IMGBB_API_KEY` | Optional (required for uploads) | Server-side ImgBB API key used by `POST /api/profile/me/avatar`. Never expose via `NEXT_PUBLIC_*`. |
+| `UPSTASH_REDIS_REST_URL` | Optional | Upstash Redis REST URL for shared distributed rate limiting in production (must use HTTPS in production; paired with token). |
+| `UPSTASH_REDIS_REST_TOKEN` | Optional | Upstash Redis REST token paired with `UPSTASH_REDIS_REST_URL`. |
+| `CRON_SECRET` | Optional | Secret for `/api/internal/cron` cleanup authorization (minimum 32 characters when set). |
 
-*ImgBB avatar uploads are performed directly from the client using `NEXT_PUBLIC_IMGBB_API_KEY`; the backend only validates and persists the resulting `http(s)` `avatarUrl`.*
+*Profile picture uploads are handled strictly server-side through `POST /api/profile/me/avatar` using `IMGBB_API_KEY`; the client no longer uses `NEXT_PUBLIC_IMGBB_API_KEY`.*
 
 ## API Endpoint Reference
 
@@ -153,6 +157,11 @@ All routes are mounted under `/api` (`src/routes/index.ts`).
 | Method | Path | Auth / Role | Purpose |
 | --- | --- | --- | --- |
 | `GET` | `/api/health` | Public | Server health and readiness status |
+
+### Contact (`/api/contact`)
+| Method | Path | Auth / Role | Purpose |
+| --- | --- | --- | --- |
+| `POST` | `/api/contact` | Public (rate-limited: 5 req / 15 min per IP) | Submit a validated support inquiry (`fullName`, `email`, `subject`, `message`, optional `category`). Rejects unknown fields, persists to MongoDB, and never exposes messages via public `GET`. |
 
 ### Authentication (`/api/auth`)
 | Method | Path | Auth / Role | Purpose |
@@ -170,6 +179,17 @@ All routes are mounted under `/api` (`src/routes/index.ts`).
 | --- | --- | --- | --- |
 | `GET` | `/api/profile/me` | `authenticate` | Fetch authenticated user's own profile |
 | `PATCH` | `/api/profile/me` | `authenticate` | Update own profile fields including `avatarUrl` (operator-only fields restricted to `OPERATOR`) |
+| `POST` | `/api/profile/me/avatar` | `authenticate` (rate-limited: 10 req / 15 min) | Server-side ImgBB avatar upload (route-scoped 3 MB JSON limit supporting up to 2 MB decoded image) |
+
+### Doctor Professional Profiles (`/api/doctor-profiles`)
+All endpoints under `/api/doctor-profiles` require `authenticate` and `requireOperator`, and are strictly scoped to the authenticated operator.
+
+| Method | Path | Auth / Role | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/doctor-profiles/me` | `authenticate`, `OPERATOR` | Fetch the operator's draft, submitted snapshot, approved public profile, and verification status |
+| `PUT` | `/api/doctor-profiles/me` | `authenticate`, `OPERATOR` (rate-limited: 30 req / 15 min) | Create or update the operator's professional profile draft |
+| `POST` | `/api/doctor-profiles/me/submit` | `authenticate`, `OPERATOR` (rate-limited: 10 req / 15 min) | Validate completeness, snapshot draft into `submittedSnapshot`, and transition status to `PENDING` |
+| `GET` | `/api/doctor-profiles/me/status` | `authenticate`, `OPERATOR` | Retrieve verification status (`NOT_SUBMITTED`, `PENDING`, `APPROVED`, `REJECTED`), timestamps, and `hasApprovedPublicProfile` |
 
 ### Departments (`/api/departments`)
 | Method | Path | Auth / Role | Purpose |
@@ -180,7 +200,8 @@ All routes are mounted under `/api` (`src/routes/index.ts`).
 ### Doctors / Specialists (`/api/doctors`)
 | Method | Path | Auth / Role | Purpose |
 | --- | --- | --- | --- |
-| `GET` | `/api/doctors` | Public | Compound query search (keyword, department, location, condition, min/max fee, sort, pagination) |
+| `GET` | `/api/doctors` | Public | Compound query search (keyword, department ID/slug/approved specialty, location, condition, min/max fee, sort, pagination) |
+| `GET` | `/api/doctors/featured` | Public (`Cache-Control: no-store`) | Dynamic homepage Featured Doctors (`limit` 1–12, default 4) sourced strictly from `APPROVED` `approvedSnapshot` + active approved `OPERATOR` accounts |
 | `GET` | `/api/doctors/:id` | Public | Fetch single verified/active specialist profile |
 | `GET` | `/api/doctors/:id/reviews` | Public | List approved reviews for a specialist |
 
@@ -201,7 +222,7 @@ All routes are mounted under `/api` (`src/routes/index.ts`).
 ### Appointments (`/api/appointments`)
 | Method | Path | Auth / Role | Purpose |
 | --- | --- | --- | --- |
-| `POST` | `/api/appointments` | `authenticate`, `PATIENT` | Reserve a slot and create a `PENDING_PAYMENT` appointment |
+| `POST` | `/api/appointments` | `authenticate`, `PATIENT` | Reserve a slot and create a `PENDING_PAYMENT` appointment (server-computed mode-based BDT pricing: video 500, in-person 1,000, both 1,500) |
 | `GET` | `/api/appointments/my` | `authenticate`, `PATIENT` | List patient's own appointments |
 | `GET` | `/api/appointments/operator` | `authenticate`, approved `OPERATOR` | List operator's patient queue |
 | `PATCH` | `/api/appointments/:appointmentId/cancel` | `authenticate`, `PATIENT` | Cancel an eligible patient appointment |
@@ -233,6 +254,10 @@ All routes under `/api/admin` enforce `adminRoutes.use(authenticate, requireAdmi
 | `PATCH` | `/api/admin/operators/:operatorId/approve` | Approve an operator account |
 | `PATCH` | `/api/admin/operators/:operatorId/reject` | Reject an operator account |
 | `GET` | `/api/admin/operators/:id` | Retrieve single operator details |
+| `GET` | `/api/admin/doctor-verifications` | List submitted doctor professional profile verifications (rate-limited: 120 req / 15 min) |
+| `GET` | `/api/admin/doctor-verifications/:operatorId` | Inspect full profile submission & supporting document metadata for Admin review (rate-limited: 120 req / 15 min) |
+| `PATCH` | `/api/admin/doctor-verifications/:operatorId/approve` | Approve submitted snapshot into public `approvedSnapshot` (separate from operator account approval; rate-limited: 30 req / 15 min) |
+| `PATCH` | `/api/admin/doctor-verifications/:operatorId/reject` | Reject submission with required reason without exposing draft/supporting docs (rate-limited: 30 req / 15 min) |
 | `GET` | `/api/admin/departments` | List departments (including inactive when requested) |
 | `POST` | `/api/admin/departments` | Create a new medical department |
 | `PATCH` | `/api/admin/departments/:id` | Update department details |
@@ -288,6 +313,7 @@ Unit and integration tests live in `tests/` and use Node's built-in test runner 
 - Admin safety/lockout guards (`tests/adminSafety.test.ts`)
 - AI Health Assistant validation, emergency screening, and Gemini provider behavior (`tests/aiHealthAssistant.test.ts`)
 - Appointment authorization & lifecycle (`tests/appointmentAuthorization.test.ts`, `tests/appointmentLifecycle.test.ts`)
+- Avatar upload validation (`tests/avatarUpload.test.ts`), contact submission (`tests/contact.test.ts`), consultation pricing (`tests/consultationPricing.test.ts`), cron cleanup (`tests/cronCleanup.test.ts`), doctor professional profiles (`tests/doctorProfile.test.ts`), and featured doctors (`tests/featuredDoctors.test.ts`)
 - Cookies, CORS, rate limiting, Google OAuth, department seeding, migrations, schedule locks, timezones, and SSLCommerz currency/session-reuse flows
 
 Run unit tests with `npm test` and MongoDB integration tests (requires a safe test database URI) with `npm run test:integration`.
@@ -296,12 +322,14 @@ Run unit tests with `npm test` and MongoDB integration tests (requires a safe te
 
 | Check | Status |
 | --- | --- |
-| `npm run typecheck` | Passed (reported complete) |
-| `npm run test:typecheck` | Passed (reported complete) |
-| `npm test` | Passed (`122/122` unit tests reported complete) |
-| `npm run build` | Passed (reported complete) |
+| `npm run typecheck` | Passed (reported complete locally) |
+| `npm run test:typecheck` | Passed (reported complete locally) |
+| `npm test` | Passed (`154/154` unit tests reported complete locally) |
+| `npm run build` | Passed (reported complete locally) |
 | `npm run test:integration` | Pending (MongoDB integration tests not yet independently verified) |
 | Live production / sandbox verification | Pending (requires verification against deployed API, SSLCommerz sandbox, and Gemini API) |
+
+*Note: New tests such as `tests/featuredDoctors.test.ts` should be re-run in a local Node.js/npm environment after pulling the latest changes.*
 
 ## Available Scripts
 
@@ -324,7 +352,7 @@ Run unit tests with `npm test` and MongoDB integration tests (requires a safe te
 - `buildCommand`: `npm run build`
 - `rewrites`: routes `/(.*)` to `/api/index`
 
-Set all required environment variables in Vercel Project Settings before deploying, and deploy `caresync-server` before deploying updates in `caresync-client` that depend on new endpoints (such as `GET /api/admin/payments`).
+Set all required environment variables in Vercel Project Settings before deploying, and deploy `caresync-server` before deploying updates in `caresync-client` that depend on new endpoints (such as `/api/doctor-profiles/*`, `/api/admin/doctor-verifications/*`, `/api/doctors/featured`, `/api/profile/me/avatar`, and `/api/contact`).
 
 ## Test Credentials
 
@@ -336,6 +364,7 @@ Replace these placeholders with verified evaluator-accessible demo accounts befo
 
 ## Limitations & Notes
 
-- No medical records, prescriptions, or contact/support ticket API endpoints are currently implemented.
+- No medical records or digital prescription API endpoints are currently implemented.
+- Contact inquiries are accepted via `POST /api/contact` and stored in MongoDB, but no public or admin contact-message listing endpoint is exposed.
 - MongoDB integration tests (`npm run test:integration`) and live production/sandbox checks (SSLCommerz gateway, Gemini API, and `https://caresync-health.vercel.app` domain alignment) remain pending independent verification prior to final grading.
 - `NODE_ENV=production` hides internal error details; consult Vercel function logs for redacted `[CareSync][Gemini]` or payment diagnostics during troubleshooting.
