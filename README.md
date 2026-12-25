@@ -354,13 +354,15 @@ Run unit tests with `npm test` and MongoDB integration tests (requires a safe te
 
 Set all required environment variables in Vercel Project Settings before deploying, and deploy `caresync-server` before deploying updates in `caresync-client` that depend on new endpoints (such as `/api/doctor-profiles/*`, `/api/admin/doctor-verifications/*`, `/api/doctors/featured`, `/api/profile/me/avatar`, and `/api/contact`).
 
-## Test Credentials
+## Demo Login Credentials
 
-Replace these placeholders with verified evaluator-accessible demo accounts before final submission:
+These accounts are provided for evaluator testing and demo access across CareSync's three user roles:
 
-- **Admin:** `[Insert verified demo email and password]`
-- **Operator / Doctor:** `[Insert verified demo email and password]`
-- **Patient:** `[Insert verified demo email and password]`
+| Role | Email | Password |
+| --- | --- | --- |
+| **Admin** | `shourikshommridho@gmail.com` | `Sadnan77` |
+| **Operator / Doctor** | `azharulh506@gmail.com` | `Sadnan77` |
+| **Patient** | `azharulh506@gmail.com` | `Sadnan77` |
 
 ## Limitations & Notes
 
